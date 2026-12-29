@@ -1,0 +1,54 @@
+name: JobRadar
+
+on:
+  schedule:
+    - cron: '*/15 * * * *'   # poll sources every 15 min
+    - cron: '0 5 * * *'      # daily digest at 09:00 UAE time (UTC+4)
+  workflow_dispatch:          # manual "Run workflow" button
+
+concurrency:
+  group: jobradar
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+
+      # Persist jobs.db between runs so dedup/notifications survive
+      # the ephemeral runner. New key each run -> always saved;
+      # restore-keys picks up the most recent previous DB.
+      - uses: actions/cache@v4
+        with:
+          path: jobs.db
+          key: jobsdb-${{ github.run_id }}
+          restore-keys: jobsdb-
+
+      - run: pip install -r requirements.txt
+
+      - name: Poll job sources
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          LINKEDIN_COOKIE: ${{ secrets.LINKEDIN_COOKIE }}
+          WATCHLIST_COMPANIES: careem,tamara,checkout,ziina,salla,foodics,bayutdubizzle,delivery hero,dubizzle,property finder,yassir,namshi,deskera
+          AVOID_COMPANIES: ''
+          INSTANT_ALERT_SCORE: '60'
+          DIGEST_HOUR: '9'
+          GREENHOUSE_BOARDS: careem:careem,tamara:tamara
+          ASHBY_BOARDS: checkout.com,ziina
+          WORKABLE_ACCOUNTS: salla,foodics,bayutdubizzle
+          SMARTRECRUITERS: deliveryhero,namshi,yassir,deskera
+        run: python -m jobradar.main --once
+
+      - name: Send daily digest
+        if: github.event.schedule == '0 5 * * *'
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+        run: python -m jobradar.main --digest
